@@ -221,6 +221,9 @@ export default function IntakePage() {
         const rawSlides = (generateData as Record<string, unknown>).slides as Array<Record<string, unknown>>;
         const cleanSlides = Array.isArray(rawSlides) ? rawSlides.map(({ slide_number, ...rest }) => rest) : rawSlides;
 
+        // Before the slides are saved, not after: a file that lands during that save is linked without waiting for it.
+        uploads?.attach(stored.length, (all) => updatePitch({ id: pitchId, files: all }));
+
         await updatePitch({
           id: pitchId,
           generatedSlides: cleanSlides,
@@ -228,8 +231,6 @@ export default function IntakePage() {
           enrichedData: enrichment,
           status: "ready",
         });
-
-        uploads?.attach(stored.length, (all) => updatePitch({ id: pitchId, files: all }));
 
         setGenerating((prev) => ({ ...prev, active: false }));
         router.push(`/pitch/${pitchId}`);
