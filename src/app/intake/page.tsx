@@ -110,6 +110,19 @@ export default function IntakePage() {
         formData.websiteUrl.trim() ||
         formData.linkedinUrl.trim();
 
+      // Research reads nothing from the enrichment, so it starts now and is awaited after it.
+      const researchPending = fetch("/api/pitch/research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productName: formData.productName,
+          productDescription: formData.description,
+          audienceType: formData.audience,
+        }),
+        signal,
+      });
+      researchPending.catch(() => {}); // reported where it is awaited; an enrichment error still comes first
+
       if (hasUrls) {
         const enrichRes = await fetch("/api/pitch/enrich", {
           method: "POST",
@@ -136,16 +149,7 @@ export default function IntakePage() {
 
       setGenerating((prev) => ({ ...prev, stage: "research" }));
 
-      const researchRes = await fetch("/api/pitch/research", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          productName: formData.productName,
-          productDescription: formData.description,
-          audienceType: formData.audience,
-        }),
-        signal,
-      });
+      const researchRes = await researchPending;
 
       if (!researchRes.ok) {
         const errBody = await researchRes.json().catch(() => ({}));
