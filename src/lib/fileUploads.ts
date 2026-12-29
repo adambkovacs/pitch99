@@ -14,8 +14,9 @@ export type UploadJob = {
   retry: () => void;
 };
 
-/** An upload is given up when no bytes move for this long. Not a cap on total time: slow uploads carry on. */
-export const STALL_MS = 30_000;
+/** An upload is given up when no progress is reported for this long. Not a cap on total time: slow uploads carry on.
+ *  Progress events arrive in bursts on slow links, so 30 s aborted healthy uploads below about 120 kbit/s. */
+export const STALL_MS = 120_000;
 /** Once the whole file is handed over, progress stops while the last buffered part is still on its way: wait longer for the answer. */
 export const ANSWER_MS = 120_000;
 
