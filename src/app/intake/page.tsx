@@ -29,7 +29,7 @@ export default function IntakePage() {
   const [direction, setDirection] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const uploadsRef = useRef<{ files: File[]; attach: ReturnType<typeof startFileUploads> } | null>(null);
+  const uploadsRef = useRef<{ files: File[]; uploads: ReturnType<typeof startFileUploads> } | null>(null);
 
   const [formData, setFormData] = useState<PitchFormData>({
     productName: "",
@@ -106,7 +106,7 @@ export default function IntakePage() {
     // Upload alongside generation, never blocking it. Kept across a generation retry.
     const { files } = formData;
     if (files.length > 0 && uploadsRef.current?.files !== files) {
-      uploadsRef.current = { files, attach: startFileUploads(files, generateUploadUrl) };
+      uploadsRef.current = { files, uploads: startFileUploads(files, generateUploadUrl) };
     }
 
     let enrichment: Record<string, unknown> | null = null;
@@ -201,6 +201,9 @@ export default function IntakePage() {
       }));
 
       try {
+        // Files already in storage are saved in the same write as the pitch; the rest are linked as they land.
+        const uploads = files.length > 0 ? uploadsRef.current?.uploads : undefined;
+        const stored = uploads?.stored() ?? [];
         const pitchId = await createPitch({
           productName: formData.productName,
           productDescription: formData.description,
@@ -211,6 +214,7 @@ export default function IntakePage() {
           presenterBio: formData.bio || undefined,
           audienceType: formData.audience as "investors" | "customers" | "partners" | "general" | "competition",
           desiredOutcome: formData.desiredOutcome || undefined,
+          files: stored.length > 0 ? stored : undefined,
         });
 
         // Strip extra AI fields (like slide_number) before storing
@@ -225,9 +229,7 @@ export default function IntakePage() {
           status: "ready",
         });
 
-        if (files.length > 0) {
-          uploadsRef.current?.attach((stored) => updatePitch({ id: pitchId, files: stored }));
-        }
+        uploads?.attach(stored.length, (all) => updatePitch({ id: pitchId, files: all }));
 
         setGenerating((prev) => ({ ...prev, active: false }));
         router.push(`/pitch/${pitchId}`);

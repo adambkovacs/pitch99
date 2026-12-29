@@ -19,17 +19,24 @@ export default function UploadStatus() {
   if (!atRisk) return null;
 
   return (
+    // Top centre: beside the page's corner badges on wide screens, on its own row under them on phones.
+    // The wrapper takes no clicks, so only the box itself sits over the page.
+    <div className="pointer-events-none fixed inset-x-0 top-14 z-[100] flex justify-center sm:top-3">
     <div
       role="status"
-      className="fixed top-3 right-3 z-[100] max-w-xs space-y-2 rounded-xl border px-4 py-3 text-sm shadow-lg"
+      className="pointer-events-auto max-w-[60vw] space-y-1 rounded-xl border px-3 py-2 text-center text-xs shadow-lg sm:max-w-sm"
       style={{ background: "var(--background)", color: "var(--foreground)", borderColor: "var(--border)" }}
     >
-      {jobs.map(({ id, total, missing, retry }) =>
-        missing ? (
+      {jobs.map(({ id, total, missing, unlinked, retry }) =>
+        missing || unlinked ? (
           <div key={id}>
-            <p>{`${missing} of ${total} attached files didn't upload.`}</p>
+            <p>
+              {missing
+                ? `${missing} of ${total} attached files didn't upload.`
+                : `${unlinked} uploaded ${unlinked === 1 ? "file" : "files"} couldn't be saved to the pitch.`}
+            </p>
             <button onClick={retry} className="min-h-[44px] pr-4 font-semibold underline cursor-pointer">
-              Retry upload
+              {missing ? "Retry upload" : "Retry saving"}
             </button>
             <button onClick={() => dismissUploadJob(id)} className="min-h-[44px] underline cursor-pointer">
               Dismiss
@@ -39,6 +46,7 @@ export default function UploadStatus() {
           <p key={id}>{`Uploading ${total} attached ${total === 1 ? "file" : "files"}. Keep this tab open.`}</p>
         )
       )}
+    </div>
     </div>
   );
 }
