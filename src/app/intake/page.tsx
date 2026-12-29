@@ -18,6 +18,7 @@ import { StepAudience } from "@/components/intake/steps/StepAudience";
 import { StepGenerate } from "@/components/intake/steps/StepGenerate";
 import type { PitchFormData, GeneratingState } from "@/components/intake/types";
 import SmoothScroll from "@/components/SmoothScroll";
+import { startFileUploads } from "@/lib/fileUploads";
 
 export default function IntakePage() {
   const router = useRouter();
@@ -28,6 +29,7 @@ export default function IntakePage() {
   const [direction, setDirection] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const uploadsRef = useRef<{ files: File[]; uploads: ReturnType<typeof startFileUploads> } | null>(null);
 
   const [formData, setFormData] = useState<PitchFormData>({
     productName: "",
@@ -100,6 +102,12 @@ export default function IntakePage() {
     setGenerating({ active: true, stage: "enrich", error: null });
     setDirection(1);
     setStep(5);
+
+    // Upload alongside generation, never blocking it. Kept across a generation retry.
+    const { files } = formData;
+    if (files.length > 0 && uploadsRef.current?.files !== files) {
+      uploadsRef.current = { files, uploads: startFileUploads(files, generateUploadUrl) };
+    }
 
     let enrichment: Record<string, unknown> | null = null;
     let research: Record<string, unknown> | null = null;
@@ -192,23 +200,10 @@ export default function IntakePage() {
         generatedAt: new Date().toISOString(),
       }));
 
-      let uploadedFiles: Array<{ name: string; url: string; type: string }> = [];
-      if (formData.files.length > 0) {
-        uploadedFiles = await Promise.all(
-          formData.files.map(async (file) => {
-            const uploadUrl = await generateUploadUrl();
-            const result = await fetch(uploadUrl, {
-              method: "POST",
-              headers: { "Content-Type": file.type },
-              body: file,
-            });
-            const { storageId } = await result.json() as { storageId: string };
-            return { name: file.name, url: `${process.env.NEXT_PUBLIC_CONVEX_URL}/api/storage/${storageId}`, type: file.type };
-          })
-        );
-      }
-
       try {
+        // Files already in storage are saved in the same write as the pitch; the rest are linked as they land.
+        const uploads = files.length > 0 ? uploadsRef.current?.uploads : undefined;
+        const stored = uploads?.stored() ?? [];
         const pitchId = await createPitch({
           productName: formData.productName,
           productDescription: formData.description,
@@ -219,12 +214,15 @@ export default function IntakePage() {
           presenterBio: formData.bio || undefined,
           audienceType: formData.audience as "investors" | "customers" | "partners" | "general" | "competition",
           desiredOutcome: formData.desiredOutcome || undefined,
-          files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
+          files: stored.length > 0 ? stored : undefined,
         });
 
         // Strip extra AI fields (like slide_number) before storing
         const rawSlides = (generateData as Record<string, unknown>).slides as Array<Record<string, unknown>>;
         const cleanSlides = Array.isArray(rawSlides) ? rawSlides.map(({ slide_number, ...rest }) => rest) : rawSlides;
+
+        // Before the slides are saved, not after: a file that lands during that save is linked without waiting for it.
+        uploads?.attach(stored.length, (all) => updatePitch({ id: pitchId, files: all }));
 
         await updatePitch({
           id: pitchId,

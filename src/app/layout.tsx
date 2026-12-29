@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import ConvexProvider from "@/components/ConvexProvider";
+import UploadStatus from "@/components/UploadStatus";
 import "./globals.css";
 
 const inter = Inter({
@@ -56,6 +57,7 @@ export default function RootLayout({
       </head>
       <body className="antialiased">
         <ConvexProvider>{children}</ConvexProvider>
+        <UploadStatus />
       </body>
     </html>
   );
