@@ -18,6 +18,7 @@ import { StepAudience } from "@/components/intake/steps/StepAudience";
 import { StepGenerate } from "@/components/intake/steps/StepGenerate";
 import type { PitchFormData, GeneratingState } from "@/components/intake/types";
 import SmoothScroll from "@/components/SmoothScroll";
+import { startFileUploads } from "@/lib/fileUploads";
 
 export default function IntakePage() {
   const router = useRouter();
@@ -28,6 +29,7 @@ export default function IntakePage() {
   const [direction, setDirection] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const uploadsRef = useRef<{ files: File[]; attach: ReturnType<typeof startFileUploads> } | null>(null);
 
   const [formData, setFormData] = useState<PitchFormData>({
     productName: "",
@@ -100,6 +102,12 @@ export default function IntakePage() {
     setGenerating({ active: true, stage: "enrich", error: null });
     setDirection(1);
     setStep(5);
+
+    // Upload alongside generation, never blocking it. Kept across a generation retry.
+    const { files } = formData;
+    if (files.length > 0 && uploadsRef.current?.files !== files) {
+      uploadsRef.current = { files, attach: startFileUploads(files, generateUploadUrl) };
+    }
 
     let enrichment: Record<string, unknown> | null = null;
     let research: Record<string, unknown> | null = null;
@@ -192,22 +200,6 @@ export default function IntakePage() {
         generatedAt: new Date().toISOString(),
       }));
 
-      let uploadedFiles: Array<{ name: string; url: string; type: string }> = [];
-      if (formData.files.length > 0) {
-        uploadedFiles = await Promise.all(
-          formData.files.map(async (file) => {
-            const uploadUrl = await generateUploadUrl();
-            const result = await fetch(uploadUrl, {
-              method: "POST",
-              headers: { "Content-Type": file.type },
-              body: file,
-            });
-            const { storageId } = await result.json() as { storageId: string };
-            return { name: file.name, url: `${process.env.NEXT_PUBLIC_CONVEX_URL}/api/storage/${storageId}`, type: file.type };
-          })
-        );
-      }
-
       try {
         const pitchId = await createPitch({
           productName: formData.productName,
@@ -219,7 +211,6 @@ export default function IntakePage() {
           presenterBio: formData.bio || undefined,
           audienceType: formData.audience as "investors" | "customers" | "partners" | "general" | "competition",
           desiredOutcome: formData.desiredOutcome || undefined,
-          files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
         });
 
         // Strip extra AI fields (like slide_number) before storing
@@ -233,6 +224,10 @@ export default function IntakePage() {
           enrichedData: enrichment,
           status: "ready",
         });
+
+        if (files.length > 0) {
+          uploadsRef.current?.attach((stored) => updatePitch({ id: pitchId, files: stored }));
+        }
 
         setGenerating((prev) => ({ ...prev, active: false }));
         router.push(`/pitch/${pitchId}`);
