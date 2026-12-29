@@ -40,23 +40,16 @@ function PulsingOrb({
   return (
     <div className="relative flex items-center justify-center w-10 h-10">
       {active && !complete && (
-        <motion.div
-          className="absolute inset-0 rounded-full"
+        <div
+          className="absolute inset-0 rounded-full animate-[orb-halo_2.2s_ease-in-out_infinite]"
           style={{ background: "var(--accent)" }}
-          animate={{
-            scale: [1, 1.4, 1],
-            opacity: [0.4, 0, 0.4],
-          }}
-          transition={{
-            duration: 2.2,
-            repeat: Infinity,
-            ease: "easeInOut",
-          }}
           aria-hidden="true"
         />
       )}
-      <motion.div
-        className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center"
+      <div
+        className={`relative z-10 w-10 h-10 rounded-full flex items-center justify-center${
+          active && !complete ? " animate-[orb-pulse_1.2s_ease-in-out_infinite]" : ""
+        }`}
         style={{
           background: complete
             ? "var(--teal)"
@@ -64,18 +57,6 @@ function PulsingOrb({
               ? "var(--accent)"
               : "var(--border)",
         }}
-        animate={
-          active && !complete ? { scale: [1, 1.05, 1] } : {}
-        }
-        transition={
-          active && !complete
-            ? {
-                duration: 1.2,
-                repeat: Infinity,
-                ease: "easeInOut",
-              }
-            : {}
-        }
       >
         {complete ? (
           <Check
@@ -94,7 +75,7 @@ function PulsingOrb({
             aria-hidden="true"
           />
         )}
-      </motion.div>
+      </div>
     </div>
   );
 }
@@ -282,23 +263,23 @@ export function GeneratingScreen({
           style={{
             height: "100%",
             borderRadius: "9999px",
-            background:
-              "linear-gradient(90deg, var(--accent), var(--coral), var(--accent), var(--teal))",
-            backgroundSize: "300% 100%",
+            overflow: "hidden",
           }}
           animate={{
             width: `${((stageIndex + 1) / GENERATION_STAGES.length) * 100}%`,
-            backgroundPosition: ["0% 0%", "100% 0%", "0% 0%"],
           }}
-          transition={{
-            width: { duration: 0.8, ease: "easeInOut" },
-            backgroundPosition: {
-              duration: 5,
-              repeat: Infinity,
-              ease: "linear",
-            },
-          }}
-        />
+          transition={{ width: { duration: 0.8, ease: "easeInOut" } }}
+        >
+          {/* 3x wide and slid with transform: compositor only, no repaint */}
+          <div
+            className="h-full will-change-transform animate-[bar-slide_5s_linear_infinite]"
+            style={{
+              width: "300%",
+              background:
+                "linear-gradient(90deg, var(--accent), var(--coral), var(--accent), var(--teal))",
+            }}
+          />
+        </motion.div>
       </motion.div>
     </motion.div>
   );
