@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { chatCompletion, MODELS } from "@/lib/openrouter";
 import { rateLimit } from "@/lib/rateLimit";
 import { validatePitchRequest, parseAIResponse } from "@/lib/validation";
+import { slideScanner } from "@/lib/deckStream";
 
 interface GenerateRequest {
   productName: string;
@@ -163,21 +164,66 @@ IMPORTANT REMINDERS:
 
 Return a JSON object: { "slides": [...] }`;
 
-    const rawResult = await chatCompletion({
+    const completion = {
       model: MODELS.AGENTIC,
       messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        { role: "system" as const, content: systemPrompt },
+        { role: "user" as const, content: userPrompt },
       ],
       temperature: 0.7,
       max_tokens: 4096,
-    });
+    };
+    // The one check every answer goes through, streamed or not.
+    const toSlides = (rawResult: string) => {
+      const result = parseAIResponse(rawResult);
+      const slides = (result as { slides?: unknown[] }).slides;
+      if (!Array.isArray(slides)) {
+        throw new Error("AI response missing slides array");
+      }
+      return slides;
+    };
 
-    const result = parseAIResponse(rawResult);
-    const slides = (result as { slides?: unknown[] }).slides;
-    if (!Array.isArray(slides)) {
-      throw new Error("AI response missing slides array");
+    // Streamed only when the client asks for it. PITCH_STREAM=off switches it off for everyone.
+    if (
+      request.headers.get("accept")?.includes("application/x-ndjson") &&
+      process.env.PITCH_STREAM !== "off"
+    ) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (line: unknown) =>
+            controller.enqueue(encoder.encode(JSON.stringify(line) + "\n"));
+          try {
+            const scan = slideScanner();
+            const rawResult = await chatCompletion(completion, (text) => {
+              for (const slide of scan(text)) send({ slide });
+            });
+            send({ slides: toSlides(rawResult) });
+          } catch (error) {
+            console.error("[generate] error:", error);
+            try {
+              send({ error: "Internal server error" });
+            } catch {
+              // the client has gone
+            }
+          }
+          try {
+            controller.close();
+          } catch {
+            // already closed by the client
+          }
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "application/x-ndjson",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
+        },
+      });
     }
+
+    const slides = toSlides(await chatCompletion(completion));
 
     return NextResponse.json({ slides });
   } catch (error) {

@@ -6,10 +6,12 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { cn } from "@/lib/utils";
+import { readDeck } from "@/lib/deckStream";
 import { ArrowLeft, ArrowRight, AlertCircle } from "lucide-react";
 
 import { StepIndicator, STEPS } from "@/components/intake/StepIndicator";
 import { GeneratingScreen } from "@/components/intake/GeneratingScreen";
+import { SlidePreview } from "@/components/intake/SlidePreview";
 import { pageVariants, pageTransition } from "@/components/intake/animations";
 import { StepProduct } from "@/components/intake/steps/StepProduct";
 import { StepSources } from "@/components/intake/steps/StepSources";
@@ -166,7 +168,7 @@ export default function IntakePage() {
 
       const generateRes = await fetch("/api/pitch/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         body: JSON.stringify({
           productName: formData.productName,
           productDescription: formData.description,
@@ -186,7 +188,9 @@ export default function IntakePage() {
         );
       }
 
-      const generateData = await generateRes.json();
+      const generateData = await readDeck(generateRes, (slides) =>
+        setGenerating((prev) => ({ ...prev, slides }))
+      );
 
       localStorage.setItem("pitch99_generated", JSON.stringify({
         productName: formData.productName,
@@ -322,7 +326,12 @@ export default function IntakePage() {
             </motion.div>
           );
         }
-        return <GeneratingScreen state={generating} />;
+        return (
+          <>
+            <GeneratingScreen state={generating} />
+            <SlidePreview slides={generating.slides} />
+          </>
+        );
       default:
         return null;
     }

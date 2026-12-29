@@ -107,3 +107,56 @@ describe('intake generation stages', { timeout: 60_000 }, () => {
     await screen.findByText('Enrich broke')
   })
 })
+
+// A generate answer that arrives line by line, when the test says so.
+function ndjson() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start(c) { controller = c } })
+  return {
+    response: new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
+    send: (line: unknown) => controller.enqueue(new TextEncoder().encode(JSON.stringify(line) + '\n')),
+    end: () => controller.close(),
+  }
+}
+
+describe('intake streamed generation', { timeout: 60_000 }, () => {
+  it('shows the first slide while the rest is still being written, and saves only the complete deck', async () => {
+    const stream = ndjson()
+    answers.generate = () => stream.response
+    await submit()
+    await waitFor(() => expect(calls).toContain('generate'))
+    const init = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/pitch/generate')![1]!
+    expect(new Headers(init.headers).get('Accept')).toBe('application/x-ndjson')
+
+    stream.send({ slide: { slide_number: 1, title: 'One', eyebrow: 'HOOK', content_blocks: [{ type: 'paragraph', text: 'First words' }] } })
+    await screen.findByText('One')
+    await screen.findByText('First words')
+    expect(createPitch).not.toHaveBeenCalled()
+    expect(updatePitch).not.toHaveBeenCalled()
+
+    stream.send({ slide: { slide_number: 2, title: 'Two' } })
+    await screen.findByText('Two')
+    stream.send(deck)
+    stream.end()
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/pitch/pitch1'))
+    expect(createPitch).toHaveBeenCalledTimes(1)
+    expect(updatePitch).toHaveBeenCalledTimes(1)
+    // the same slides a plain answer saves: slide_number stripped, nothing else changed
+    expect(updatePitch.mock.calls[0][0].generatedSlides).toEqual([{ title: 'One' }, { title: 'Two' }])
+    expect(calls.filter((c) => c === 'generate')).toHaveLength(1)
+  })
+
+  it('saves nothing and shows the failure when the stream is cut after the first slide', async () => {
+    const stream = ndjson()
+    answers.generate = () => stream.response
+    await submit()
+    await waitFor(() => expect(calls).toContain('generate'))
+    stream.send({ slide: { title: 'One' } })
+    await screen.findByText('One')
+    stream.end()
+    await screen.findByText('Generation failed')
+    expect(createPitch).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(calls.filter((c) => c === 'generate')).toHaveLength(1)
+  })
+})

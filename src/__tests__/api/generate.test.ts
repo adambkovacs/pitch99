@@ -109,4 +109,70 @@ describe("POST /api/pitch/generate", () => {
     const json = await res.json();
     expect(json.error).toBe("Internal server error");
   });
+
+  describe("streamed (Accept: application/x-ndjson)", () => {
+    const streamRequest = () => {
+      const req = makeRequest(validBody);
+      req.headers.set("Accept", "application/x-ndjson");
+      return req;
+    };
+    const readLines = async (res: Response) =>
+      (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+
+    it("sends each slide as the model finishes it, then the same deck as the plain answer", async () => {
+      const text = JSON.stringify(mockSlides);
+      mockedChatCompletion.mockImplementation(async (_options, onDelta) => {
+        // 7 characters at a time, as a model stream would
+        if (onDelta) for (let i = 0; i < text.length; i += 7) onDelta(text.slice(i, i + 7));
+        return text;
+      });
+
+      const plain = await (await POST(makeRequest(validBody))).json();
+      const res = await POST(streamRequest());
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("application/x-ndjson");
+      const lines = await readLines(res);
+      expect(lines.slice(0, 5)).toEqual(mockSlides.slides.map((slide) => ({ slide })));
+      expect(lines).toHaveLength(6);
+      expect(lines[5]).toEqual(plain);
+      expect(mockedChatCompletion).toHaveBeenCalledTimes(2); // one per request, no second model call
+    });
+
+    it("ends with the error line, and no deck, when the answer cannot be parsed", async () => {
+      mockedChatCompletion.mockImplementation(async (_options, onDelta) => {
+        const text = '{"slides":[{"title":"Hook"},{"title": oops';
+        onDelta?.(text);
+        return text;
+      });
+      const lines = await readLines(await POST(streamRequest()));
+      expect(lines).toEqual([{ slide: { title: "Hook" } }, { error: "Internal server error" }]);
+    });
+
+    it("ends with the error line when the model call fails midway", async () => {
+      mockedChatCompletion.mockImplementation(async (_options, onDelta) => {
+        onDelta?.('{"slides":[{"title":"Hook"},');
+        throw new Error("upstream cut");
+      });
+      const lines = await readLines(await POST(streamRequest()));
+      expect(lines).toEqual([{ slide: { title: "Hook" } }, { error: "Internal server error" }]);
+    });
+
+    it("still answers 400 as plain JSON before any model call", async () => {
+      const req = makeRequest({ productName: "Test", audienceType: "investors" });
+      req.headers.set("Accept", "application/x-ndjson");
+      const res = await POST(req);
+      expect(res.status).toBe(400);
+      expect(mockedChatCompletion).not.toHaveBeenCalled();
+    });
+
+    it("answers plain JSON when streaming is switched off", async () => {
+      vi.stubEnv("PITCH_STREAM", "off");
+      mockedChatCompletion.mockResolvedValueOnce(JSON.stringify(mockSlides));
+      const res = await POST(streamRequest());
+      vi.unstubAllEnvs();
+      expect(res.headers.get("Content-Type")).toContain("application/json");
+      expect((await res.json()).slides).toHaveLength(5);
+      expect(mockedChatCompletion.mock.calls[0][1]).toBeUndefined();
+    });
+  });
 });
