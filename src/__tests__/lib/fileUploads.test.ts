@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { getUploadJobs, startFileUploads, STALL_MS } from '@/lib/fileUploads'
+import { ANSWER_MS, getUploadJobs, startFileUploads, STALL_MS } from '@/lib/fileUploads'
 
 // A storage server that accepts the request and then goes quiet, unless told to move bytes or answer.
 const sent: FakeXHR[] = []
 class FakeXHR {
-  upload: { onprogress?: () => void } = {}
+  upload: { onprogress?: () => void; onload?: () => void } = {}
   status = 0
   responseText = ''
   aborted = false
@@ -63,5 +63,16 @@ describe('a stalled upload', () => {
     }
     expect(sent.map((x) => x.aborted)).toEqual([false])
     expect(getUploadJobs().at(-1)!.missing).toBe(0)
+  })
+  // Progress stops once the browser has handed the whole file over, but on a slow link the last
+  // buffered part is still on its way, so the answer gets a longer wait.
+  it('waits longer for the answer once the whole file has been handed over', async () => {
+    begin()
+    await vi.advanceTimersByTimeAsync(STALL_MS - 1)
+    sent[0].upload.onload!()
+    await vi.advanceTimersByTimeAsync(ANSWER_MS - 1)
+    expect(sent.map((x) => x.aborted)).toEqual([false])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sent.map((x) => x.aborted)).toEqual([true, false])
   })
 })

@@ -16,21 +16,28 @@ export type UploadJob = {
 
 /** An upload is given up when no bytes move for this long. Not a cap on total time: slow uploads carry on. */
 export const STALL_MS = 30_000;
+/** Once the whole file is handed over, progress stops while the last buffered part is still on its way: wait longer for the answer. */
+export const ANSWER_MS = 120_000;
 
 // XMLHttpRequest, not fetch: fetch cannot see upload progress, so it cannot tell slow from stuck.
 function send(url: string, file: File) {
   return new Promise<string>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let timer: ReturnType<typeof setTimeout>;
+    let limit = STALL_MS;
     const alive = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => xhr.abort(), STALL_MS);
+      timer = setTimeout(() => xhr.abort(), limit);
     };
     const fail = () => {
       clearTimeout(timer);
       reject(new Error(`Upload failed (${xhr.status})`));
     };
     xhr.upload.onprogress = alive;
+    xhr.upload.onload = () => {
+      limit = ANSWER_MS;
+      alive();
+    };
     xhr.onerror = xhr.onabort = fail;
     xhr.onload = () => {
       try {

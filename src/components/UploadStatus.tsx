@@ -17,14 +17,15 @@ export default function UploadStatus() {
   }, [atRisk]);
 
   if (!atRisk) return null;
+  const failed = jobs.some((job) => job.missing || job.unlinked);
 
   return (
-    // Top centre: beside the page's corner badges on wide screens, on its own row under them on phones.
-    // The wrapper takes no clicks, so only the box itself sits over the page.
-    <div className="pointer-events-none fixed inset-x-0 top-14 z-[100] flex justify-center sm:top-3">
+    // One row under the pages' top bars and corner badges, above their content. While uploading it is a
+    // single line that takes no clicks; only the box with the Retry and Dismiss buttons does.
+    <div className="pointer-events-none fixed inset-x-0 top-14 z-[100] flex justify-center px-2">
     <div
       role="status"
-      className="pointer-events-auto max-w-[60vw] space-y-1 rounded-xl border px-3 py-2 text-center text-xs shadow-lg sm:max-w-sm"
+      className={`space-y-1 rounded-xl border px-3 py-2 text-center text-xs shadow-lg ${failed ? "pointer-events-auto max-w-[60vw] sm:max-w-sm" : "min-[360px]:whitespace-nowrap"}`}
       style={{ background: "var(--background)", color: "var(--foreground)", borderColor: "var(--border)" }}
     >
       {jobs.map(({ id, total, missing, unlinked, retry }) =>
