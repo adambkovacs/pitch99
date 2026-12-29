@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo } from "react";
-import { motion } from "framer-motion";
 import { Clock, RefreshCw, Hourglass, TrendingDown } from "lucide-react";
 import SlidePresentation, { type SlideData } from "./SlidePresentation";
 import MarketChart from "./MarketChart";
@@ -18,11 +17,9 @@ function SlideHook() {
         <span className="text-[10rem] sm:text-[14rem] font-black leading-none gradient-text tracking-tighter select-none">
           99
         </span>
-        <motion.div
-          className="absolute -inset-12 rounded-full blur-[80px]"
+        <div
+          className="absolute -inset-12 rounded-full blur-[80px] will-change-[transform,opacity] animate-[glow-hook_4s_ease-in-out_infinite]"
           style={{ background: "radial-gradient(circle, rgba(251,146,60,0.25) 0%, rgba(249,115,22,0.12) 50%, transparent 70%)" }}
-          animate={{ scale: [1, 1.08, 1], opacity: [0.7, 1, 0.7] }}
-          transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
         />
       </div>
 
@@ -215,11 +212,9 @@ function SlideCTA() {
         <span className="text-7xl sm:text-9xl font-black gradient-text tracking-tight">
           pitch99
         </span>
-        <motion.div
-          className="absolute -inset-12 rounded-full blur-[80px]"
+        <div
+          className="absolute -inset-12 rounded-full blur-[80px] will-change-[transform,opacity] animate-[glow-cta_5s_ease-in-out_infinite]"
           style={{ background: "radial-gradient(circle, rgba(251,146,60,0.25) 0%, rgba(249,115,22,0.10) 50%, transparent 70%)" }}
-          animate={{ scale: [1, 1.12, 1], opacity: [0.6, 0.9, 0.6] }}
-          transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
         />
       </div>
 

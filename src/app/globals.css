@@ -155,6 +155,32 @@ body {
   100% { background-position: 200% 0; }
 }
 
+/* Endless loops: transform and opacity only, so they stay off the main thread */
+@keyframes orb-halo {
+  0%, 100% { transform: scale(1); opacity: 0.4; }
+  50% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes orb-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+
+@keyframes bar-slide {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-66.6667%); }
+}
+
+@keyframes glow-hook {
+  0%, 100% { transform: scale(1); opacity: 0.7; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+
+@keyframes glow-cta {
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.12); opacity: 0.9; }
+}
+
 .animate-fade-in-up {
   animation: fadeInUp 0.5s ease-out forwards;
 }

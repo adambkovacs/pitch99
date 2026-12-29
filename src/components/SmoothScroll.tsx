@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import Lenis from "lenis";
 
 export default function SmoothScroll({ children }: { children: React.ReactNode }) {
-  const lenisRef = useRef<Lenis | null>(null);
-
   useEffect(() => {
     const lenis = new Lenis({
       duration: 1.2,
@@ -13,16 +11,23 @@ export default function SmoothScroll({ children }: { children: React.ReactNode }
       smoothWheel: true,
     });
 
-    lenisRef.current = lenis;
-    let rafId: number;
+    let rafId = 0;
+    function raf(time: number) {
+      lenis.raf(time);
+      rafId = lenis.isScrolling === "smooth" ? requestAnimationFrame(raf) : 0;
+    }
 
-    // Only start RAF loop if user has no reduced-motion preference
+    // Lenis has no idle sleep (its autoRaf never stops), so frames run only
+    // while a smooth scroll is in flight. Only wheel input starts one here;
+    // touch, keyboard, anchors and window.scrollTo scroll natively. A future
+    // lenis.scrollTo() caller would also have to wake this loop.
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      function raf(time: number) {
-        lenis.raf(time);
+      lenis.on("virtual-scroll", () => {
+        if (rafId) return;
+        // Forget the time slept, or the first frame would jump to the target.
+        lenis.time = performance.now() - 16;
         rafId = requestAnimationFrame(raf);
-      }
-      rafId = requestAnimationFrame(raf);
+      });
     }
 
     return () => {
