@@ -196,6 +196,8 @@ Return a JSON object: { "slides": [...] }`;
         async start(controller) {
           const send = (line: unknown) =>
             controller.enqueue(encoder.encode(JSON.stringify(line) + "\n"));
+          // An empty first line: the headers go out now, not with the first slide, so the page knows a stream has begun.
+          controller.enqueue(encoder.encode("\n"));
           try {
             const scan = slideScanner();
             const rawResult = await chatCompletion(

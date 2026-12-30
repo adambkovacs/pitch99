@@ -179,6 +179,23 @@ describe("POST /api/pitch/generate", () => {
       expect(lines).toEqual([{ slide: { title: "Actual" } }, { slides: [{ title: "Actual" }] }]);
     });
 
+    it("starts the answer at once with an empty line, before the model has written anything", async () => {
+      let finish!: (text: string) => void;
+      mockedChatCompletion.mockImplementation(() => new Promise<string>((resolve) => { finish = resolve; }));
+      const res = await POST(streamRequest());
+      const reader = res.body!.getReader();
+      const first = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), 200))]);
+      expect(first && new TextDecoder().decode(first.value)).toBe("\n"); // the headers go out now, so the page can set up the preview before slide 1
+      finish(JSON.stringify(mockSlides));
+      let rest = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        rest += new TextDecoder().decode(value);
+      }
+      expect(JSON.parse(rest)).toEqual(mockSlides);
+    });
+
     it("stops the model call when the browser stops reading, without waiting for the next slide", async () => {
       let stop: AbortSignal | undefined;
       mockedChatCompletion.mockImplementation((_options, onDelta, signal) => {
@@ -189,6 +206,7 @@ describe("POST /api/pitch/generate", () => {
       });
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       const reader = (await POST(streamRequest())).body!.getReader();
+      await reader.read(); // the empty first line
       expect(JSON.parse(new TextDecoder().decode((await reader.read()).value))).toEqual({ slide: { title: "Hook" } });
       expect(stop?.aborted).toBe(false);
       await reader.cancel();
