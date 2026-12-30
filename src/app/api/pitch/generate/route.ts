@@ -17,6 +17,9 @@ interface GenerateRequest {
   enrichment?: Record<string, unknown>;
 }
 
+/** Streaming the deck is opt-in. PITCH_STREAM set to on, true or 1 switches it on; unset or anything else leaves it off. */
+const streamingOn = () => ["on", "true", "1"].includes((process.env.PITCH_STREAM ?? "").trim().toLowerCase());
+
 export async function POST(request: Request) {
   try {
     const forwarded = request.headers.get("x-forwarded-for");
@@ -183,25 +186,30 @@ Return a JSON object: { "slides": [...] }`;
       return slides;
     };
 
-    // Streamed only when the client asks for it. PITCH_STREAM=off switches it off for everyone.
-    if (
-      request.headers.get("accept")?.includes("application/x-ndjson") &&
-      process.env.PITCH_STREAM !== "off"
-    ) {
+    // Streamed only when the setting is on and the client asks for it.
+    if (streamingOn() && request.headers.get("accept")?.includes("application/x-ndjson")) {
       const encoder = new TextEncoder();
+      // When the browser goes away the model call is dropped at once, not at the next slide.
+      const gone = new AbortController();
+      request.signal.addEventListener("abort", () => gone.abort());
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           const send = (line: unknown) =>
             controller.enqueue(encoder.encode(JSON.stringify(line) + "\n"));
           try {
             const scan = slideScanner();
-            const rawResult = await chatCompletion(completion, (text) => {
-              for (const slide of scan(text)) send({ slide });
-            });
+            const rawResult = await chatCompletion(
+              completion,
+              (text) => {
+                for (const slide of scan(text)) send({ slide });
+              },
+              gone.signal
+            );
             send({ slides: toSlides(rawResult) });
           } catch (error) {
-            console.error("[generate] error:", error);
+            if (!gone.signal.aborted) console.error("[generate] error:", error);
             try {
+              // Headers are sent by now, so the status stays 200: the error travels as the last line.
               send({ error: "Internal server error" });
             } catch {
               // the client has gone
@@ -212,6 +220,9 @@ Return a JSON object: { "slides": [...] }`;
           } catch {
             // already closed by the client
           }
+        },
+        cancel() {
+          gone.abort();
         },
       });
       return new Response(stream, {

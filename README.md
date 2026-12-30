@@ -86,6 +86,7 @@ pnpm dev
 | `APIFY_API_KEY` | API key for Apify LinkedIn scraping |
 | `NEXT_PUBLIC_CONVEX_URL` | Convex deployment URL |
 | `CONVEX_DEPLOYMENT` | Convex deployment identifier |
+| `PITCH_STREAM` | Optional. `on`, `true` or `1` shows slides on the generating screen as the model writes them. Off when unset or set to anything else: the deck then arrives as one answer |
 
 ---
 

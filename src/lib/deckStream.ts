@@ -3,45 +3,52 @@
    are for showing progress only; what gets saved is always the final deck line. */
 
 /** Server side. Feed it the model's text as it arrives; it returns the slides completed by each piece.
- *  It only looks for whole objects inside the "slides" array, and goes quiet at the first thing it cannot read. */
+ *  It only looks for whole objects inside the "slides" array of the answer's own object (not one nested
+ *  deeper), and goes quiet at the first thing it cannot read. */
 export function slideScanner() {
   let text = "";
-  let i = -1; // next character to look at, once the array has been found
-  let start = 0;
-  let depth = 0;
+  let i = 0;
+  let depth = 0; // open { and [ around position i; 1 is the answer's own object
   let inString = false;
   let escaped = false;
+  let stringStart = 0;
+  let lastString = ""; // the last string closed directly inside the answer's object
+  let key = ""; // the key whose value is being read there
+  let inSlides = false;
+  let start = 0;
   let done = false;
 
   return (piece: string): unknown[] => {
     const out: unknown[] = [];
-    if (done) return out;
     text += piece;
-    if (i < 0) {
-      const open = /"slides"\s*:\s*\[/.exec(text);
-      if (!open) return out;
-      i = open.index + open[0].length;
-    }
-    for (; i < text.length; i++) {
+    for (; i < text.length && !done; i++) {
       const c = text[i];
+      if (depth === 0 && c !== "{") continue; // a code fence or words before the answer
       if (inString) {
         if (escaped) escaped = false;
         else if (c === "\\") escaped = true;
-        else if (c === '"') inString = false;
-      } else if (c === '"') inString = true;
-      else if (c === "{") {
-        if (depth++ === 0) start = i;
-      } else if (c === "}") {
-        if (--depth === 0) {
+        else if (c === '"') {
+          inString = false;
+          if (depth === 1) lastString = text.slice(stringStart + 1, i);
+        }
+      } else if (c === '"') {
+        inString = true;
+        stringStart = i;
+      } else if (c === ":" && depth === 1) key = lastString;
+      else if (c === "{" || c === "[") {
+        if (depth === 1 && c === "[" && key === "slides") inSlides = true;
+        else if (depth === 2 && c === "{" && inSlides) start = i;
+        depth++;
+      } else if (c === "}" || c === "]") {
+        depth--;
+        if (depth === 2 && c === "}" && inSlides) {
           try {
             out.push(JSON.parse(text.slice(start, i + 1)));
           } catch {
             done = true;
-            return out;
           }
-        } else if (depth < 0) done = true;
-      } else if (c === "]" && depth === 0) done = true;
-      if (done) return out;
+        } else if (depth <= 1 && (inSlides || depth === 0)) done = true; // the array, or the answer, has ended
+      }
     }
     return out;
   };
@@ -49,11 +56,20 @@ export function slideScanner() {
 
 const INTERRUPTED = "Generation was interrupted. Please try again.";
 
-/** Browser side. Returns the deck exactly as the plain JSON answer would; `onSlides` gets the slides so far.
- *  A response that is not a stream is read as before. Anything short of a final deck line is an error. */
+/** Whether this browser can read an answer as it arrives. Where it cannot, the page asks for the plain answer. */
+export const canStream = () =>
+  typeof ReadableStream === "function" &&
+  typeof TextDecoder === "function" &&
+  typeof Response === "function" &&
+  "body" in Response.prototype;
+
+/** Browser side. Returns the deck exactly as the plain JSON answer would; `onSlides` gets the slides so far,
+ *  starting with an empty list when a stream begins. A response that is not a stream is read as before.
+ *  Anything short of a final deck line is an error. */
 export async function readDeck(res: Response, onSlides: (slides: unknown[]) => void): Promise<unknown> {
   if (!res.headers.get("content-type")?.includes("application/x-ndjson")) return res.json();
 
+  const reader = res.body?.getReader?.();
   const soFar: unknown[] = [];
   let deck: unknown;
   const take = (line: string) => {
@@ -66,17 +82,17 @@ export async function readDeck(res: Response, onSlides: (slides: unknown[]) => v
     }
     if (message.error) throw new Error(message.error);
     if (message.slides) deck = message;
-    else if (message.slide) {
+    else if (message.slide && reader) {
       soFar.push(message.slide);
       onSlides([...soFar]);
     }
   };
 
-  const reader = res.body?.getReader?.();
   if (!reader) {
-    // No stream reader in this browser: wait for the whole answer, which ends with the deck line.
+    // No stream reader after all: wait for the whole answer, which ends with the deck line. Nothing to show on the way.
     (await res.text()).split("\n").forEach(take);
   } else {
+    onSlides([]);
     const decoder = new TextDecoder();
     let pending = "";
     for (;;) {

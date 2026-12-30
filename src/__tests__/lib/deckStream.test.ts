@@ -37,6 +37,19 @@ describe('slideScanner', () => {
   it('yields nothing for an answer without a slides array', () => {
     expect(slideScanner()('{"deck":[{"title":"One"}]}')).toEqual([])
   })
+
+  it('reads only the slides array of the answer itself, not one nested before it', () => {
+    const nested = '{"example":{"slides":[{"title":"Example"}]},"notes":[{"slides":[{"title":"Also not"}]}],"slides":[{"title":"Actual"}]}'
+    for (const size of [1, 7, nested.length]) {
+      const scan = slideScanner()
+      const seen = nested.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g'))!.flatMap((piece) => scan(piece))
+      expect(seen).toEqual([{ title: 'Actual' }])
+    }
+  })
+
+  it('yields nothing when the only slides array is nested', () => {
+    expect(slideScanner()('{"deck":{"slides":[{"title":"One"}]}}')).toEqual([])
+  })
 })
 
 describe('readDeck', () => {
@@ -45,7 +58,17 @@ describe('readDeck', () => {
     const body = lines({ slide: slides[0] }, { slide: slides[1] }, { slides })
     const deck = await readDeck(streamed(everyTwo(body)), onSlides)
     expect(deck).toEqual({ slides })
-    expect(onSlides.mock.calls.map(([s]) => s)).toEqual([[slides[0]], [slides[0], slides[1]]])
+    // an empty list first: the stream has begun, so the page can set up the preview before slide 1
+    expect(onSlides.mock.calls.map(([s]) => s)).toEqual([[], [slides[0]], [slides[0], slides[1]]])
+  })
+
+  it('keeps a character whose bytes arrive in two pieces', async () => {
+    const bytes = new TextEncoder().encode(lines({ slide: { title: 'Café ✓ 日本語 🚀' } }, { slides }))
+    const pieces = Array.from({ length: Math.ceil(bytes.length / 3) }, (_, i) => bytes.slice(i * 3, i * 3 + 3))
+    const res = new Response(new ReadableStream({ start(c) { pieces.forEach((p) => c.enqueue(p)); c.close() } }), { headers: { 'Content-Type': 'application/x-ndjson' } })
+    const onSlides = vi.fn()
+    await readDeck(res, onSlides)
+    expect(onSlides.mock.calls.at(-1)![0]).toEqual([{ title: 'Café ✓ 日本語 🚀' }])
   })
 
   it('returns a plain JSON answer as before when the response is not a stream', async () => {
@@ -57,7 +80,7 @@ describe('readDeck', () => {
   it('fails when the stream ends before the final deck, even after slides were shown', async () => {
     const onSlides = vi.fn()
     await expect(readDeck(streamed([lines({ slide: slides[0] })]), onSlides)).rejects.toThrow('interrupted')
-    expect(onSlides).toHaveBeenCalledTimes(1)
+    expect(onSlides).toHaveBeenLastCalledWith([slides[0]])
   })
 
   it('fails with the server error line', async () => {
@@ -68,10 +91,12 @@ describe('readDeck', () => {
     await expect(readDeck(streamed(['{"slide": {"title"\n', lines({ slides })]), vi.fn())).rejects.toThrow('interrupted')
   })
 
-  it('still returns the deck in a browser without a stream reader', async () => {
+  it('still returns the deck in a browser without a stream reader, and shows no slides on the way', async () => {
     const res = streamed([lines({ slide: slides[0] }, { slides })])
     Object.defineProperty(res, 'body', { value: null })
     res.text = async () => lines({ slide: slides[0] }, { slides })
-    expect(await readDeck(res, vi.fn())).toEqual({ slides })
+    const onSlides = vi.fn()
+    expect(await readDeck(res, onSlides)).toEqual({ slides })
+    expect(onSlides).not.toHaveBeenCalled()
   })
 })

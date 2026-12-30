@@ -132,5 +132,43 @@ describe('chatCompletion', () => {
       mockFetch.mockResolvedValueOnce(sse(['data: [DONE]\n\n']))
       await expect(ask(() => {})).rejects.toThrow('OpenRouter returned no content')
     })
+
+    it('passes over a data line with nothing in it, and reads CRLF line ends', async () => {
+      mockFetch.mockResolvedValueOnce(sse(['data:\n\n', chunk('{"sli'), 'data: \r\n\r\n', chunk('des":[]}').replace(/\n/g, '\r\n'), 'data: [DONE]\r\n\r\n']))
+      expect(await ask(() => {})).toBe('{"slides":[]}')
+    })
+
+    it('reads a last line that has no line end after it', async () => {
+      mockFetch.mockResolvedValueOnce(sse([chunk('{"slides":'), chunk('[]}').trimEnd()]))
+      const seen: string[] = []
+      expect(await ask((t) => seen.push(t))).toBe('{"slides":[]}')
+      expect(seen).toEqual(['{"slides":', '[]}'])
+    })
+
+    it('fails on an event it cannot read, in the middle or as a cut last line', async () => {
+      mockFetch.mockResolvedValueOnce(sse([chunk('{"sli'), 'data: {not json\n\n', chunk('des":[]}'), 'data: [DONE]\n\n']))
+      await expect(ask(() => {})).rejects.toThrow()
+      mockFetch.mockResolvedValueOnce(sse([chunk('{"slides":[]}'), 'data: {"choices":[{"delta":{"con']))
+      await expect(ask(() => {})).rejects.toThrow()
+    })
+
+    it('keeps a character whose bytes arrive in two pieces', async () => {
+      const bytes = new TextEncoder().encode(chunk('Café ✓ 日本語 🚀') + 'data: [DONE]\n\n')
+      const pieces = Array.from({ length: Math.ceil(bytes.length / 3) }, (_, i) => bytes.slice(i * 3, i * 3 + 3))
+      mockFetch.mockResolvedValueOnce(new Response(new ReadableStream({ start(c) { pieces.forEach((p) => c.enqueue(p)); c.close() } }), { headers: { 'Content-Type': 'text/event-stream' } }))
+      expect(await ask(() => {})).toBe('Café ✓ 日本語 🚀')
+    })
+
+    it('drops the provider call as soon as the caller says stop, also while waiting for an answer that is not streamed', async () => {
+      const stop = new AbortController()
+      mockFetch.mockImplementationOnce((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason))
+      }))
+      const pending = chatCompletion({ model: MODELS.AGENTIC, messages: [{ role: 'user', content: 'x' }] }, () => {}, stop.signal)
+      expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(false)
+      stop.abort()
+      await expect(pending).rejects.toThrow()
+      expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true)
+    })
   })
 })

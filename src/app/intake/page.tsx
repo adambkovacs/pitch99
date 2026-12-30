@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { cn } from "@/lib/utils";
-import { readDeck } from "@/lib/deckStream";
+import { canStream, readDeck } from "@/lib/deckStream";
 import { ArrowLeft, ArrowRight, AlertCircle } from "lucide-react";
 
 import { StepIndicator, STEPS } from "@/components/intake/StepIndicator";
@@ -168,7 +168,8 @@ export default function IntakePage() {
 
       const generateRes = await fetch("/api/pitch/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+        // The stream is asked for only where it can be read. Whether it is sent is the server's setting.
+        headers: { "Content-Type": "application/json", ...(canStream() && { Accept: "application/x-ndjson" }) },
         body: JSON.stringify({
           productName: formData.productName,
           productDescription: formData.description,

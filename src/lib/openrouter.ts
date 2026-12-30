@@ -14,10 +14,11 @@ interface OpenRouterOptions {
 }
 
 /** With `onText`, the answer is requested as a stream and each piece of text is passed on as it arrives.
- *  The returned string is the whole answer either way. */
+ *  The returned string is the whole answer either way. `signal` lets the caller drop the call early. */
 export async function chatCompletion(
   options: OpenRouterOptions,
-  onText?: (text: string) => void
+  onText?: (text: string) => void,
+  signal?: AbortSignal
 ): Promise<string> {
   if (!process.env.OPENROUTER_API_KEY) {
     throw new Error("OPENROUTER_API_KEY environment variable is not set");
@@ -38,7 +39,7 @@ export async function chatCompletion(
       max_tokens: options.max_tokens ?? 4096,
       stream: onText ? true : (options.stream ?? false),
     }),
-    signal: AbortSignal.timeout(90000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000),
   });
 
   if (!response.ok) {
@@ -61,6 +62,8 @@ export async function chatCompletion(
 }
 
 // Server-sent events: "data: {json}" lines, comment lines starting with ":", and a final "data: [DONE]".
+// A data line with nothing in it is no event and is passed over; a last line with no line end is still read.
+// A data line that cannot be read fails the call: a deck is never built from a guess.
 async function readEventStream(
   body: ReadableStream<Uint8Array>,
   onText: (text: string) => void
@@ -69,27 +72,29 @@ async function readEventStream(
   const decoder = new TextDecoder();
   let pending = "";
   let content = "";
+  const take = (line: string) => {
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === "[DONE]") return;
+    const event = JSON.parse(payload);
+    if (event.error) {
+      throw new Error(`OpenRouter stream error: ${event.error.message ?? JSON.stringify(event.error)}`);
+    }
+    const text = event.choices?.[0]?.delta?.content;
+    if (text) {
+      content += text;
+      onText(text);
+    }
+  };
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
       pending = lines.pop()!;
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (payload === "[DONE]") continue;
-        const event = JSON.parse(payload);
-        if (event.error) {
-          throw new Error(`OpenRouter stream error: ${event.error.message ?? JSON.stringify(event.error)}`);
-        }
-        const text = event.choices?.[0]?.delta?.content;
-        if (text) {
-          content += text;
-          onText(text);
-        }
-      }
+      lines.forEach(take);
     }
+    take(pending);
   } finally {
     // Also when the caller stops listening: lets the provider connection go.
     reader.cancel().catch(() => {});

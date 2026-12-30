@@ -5,9 +5,18 @@ type Block = { type?: unknown; text?: unknown };
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 export function SlidePreview({ slides }: { slides?: unknown[] }) {
-  if (!slides?.length) return null;
+  // Nothing at all unless a streamed answer has begun.
+  if (!slides) return null;
+  const latest = slides[slides.length - 1] as { title?: unknown } | null | undefined;
   return (
-    <section aria-label="Slides so far" style={{ marginTop: "40px", display: "flex", flexDirection: "column", gap: "12px" }}>
+    <section
+      aria-label="Slides so far"
+      style={{ marginTop: "40px", display: "flex", flexDirection: "column", gap: "12px", overflowWrap: "anywhere" }}
+    >
+      {/* One polite announcement per finished slide. It is here before the first slide, so that one is announced too. */}
+      <p role="status" className="sr-only">
+        {slides.length > 0 && `Slide ${slides.length} is ready: ${text(latest?.title) || "Untitled"}`}
+      </p>
       {slides.map((raw, i) => {
         const slide = (raw ?? {}) as { title?: unknown; eyebrow?: unknown; content_blocks?: unknown };
         const blocks: Block[] = Array.isArray(slide.content_blocks) ? slide.content_blocks : [];
