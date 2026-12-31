@@ -71,7 +71,6 @@ export async function readDeck(res: Response, onSlides: (slides: unknown[]) => v
 
   const reader = res.body?.getReader?.();
   const soFar: unknown[] = [];
-  let deck: unknown;
   const take = (line: string) => {
     if (!line.trim()) return;
     let message: { slide?: unknown; slides?: unknown; error?: string };
@@ -81,8 +80,8 @@ export async function readDeck(res: Response, onSlides: (slides: unknown[]) => v
       throw new Error(INTERRUPTED);
     }
     if (message.error) throw new Error(message.error);
-    if (message.slides) deck = message;
-    else if (message.slide && reader) {
+    if (Array.isArray(message.slides)) return message;
+    if (message.slide && reader) {
       soFar.push(message.slide);
       onSlides([...soFar]);
     }
@@ -90,20 +89,33 @@ export async function readDeck(res: Response, onSlides: (slides: unknown[]) => v
 
   if (!reader) {
     // No stream reader after all: wait for the whole answer, which ends with the deck line. Nothing to show on the way.
-    (await res.text()).split("\n").forEach(take);
-  } else {
-    onSlides([]);
-    const decoder = new TextDecoder();
-    let pending = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
-      pending = lines.pop()!;
-      lines.forEach(take);
+    for (const line of (await res.text()).split("\n")) {
+      const deck = take(line);
+      if (deck) return deck;
     }
-    take(pending);
+  } else {
+    try {
+      onSlides([]);
+      const decoder = new TextDecoder();
+      let pending = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          const deck = take(pending);
+          if (deck) return deck;
+          break;
+        }
+        const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
+        pending = lines.pop()!;
+        for (const line of lines) {
+          const deck = take(line);
+          if (deck) return deck;
+        }
+      }
+    } finally {
+      // The deck line is terminal. The transport can close independently.
+      reader.cancel().catch(() => {});
+    }
   }
-  if (!deck) throw new Error(INTERRUPTED);
-  return deck;
+  throw new Error(INTERRUPTED);
 }

@@ -62,6 +62,25 @@ describe('readDeck', () => {
     expect(onSlides.mock.calls.map(([s]) => s)).toEqual([[], [slides[0]], [slides[0], slides[1]]])
   })
 
+  it('uses the final deck without waiting for a clean close or reading another frame', async () => {
+    const cancel = vi.fn()
+    const afterEnd = vi.fn(() => { throw new Error('connection reset after the deck') })
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(lines({ slide: slides[0] })))
+        controller.enqueue(new TextEncoder().encode(lines({ slides })))
+      },
+      pull: afterEnd,
+      cancel,
+    }, { highWaterMark: 0 })
+    const res = new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } })
+    const preview = vi.fn()
+    await expect(readDeck(res, preview)).resolves.toEqual({ slides })
+    expect(preview.mock.calls.map(([s]) => s)).toEqual([[], [slides[0]]])
+    expect(afterEnd).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('keeps a character whose bytes arrive in two pieces', async () => {
     const bytes = new TextEncoder().encode(lines({ slide: { title: 'Café ✓ 日本語 🚀' } }, { slides }))
     const pieces = Array.from({ length: Math.ceil(bytes.length / 3) }, (_, i) => bytes.slice(i * 3, i * 3 + 3))

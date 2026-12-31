@@ -73,9 +73,10 @@ async function readEventStream(
   let pending = "";
   let content = "";
   const take = (line: string) => {
-    if (!line.startsWith("data:")) return;
+    if (!line.startsWith("data:")) return false;
     const payload = line.slice(5).trim();
-    if (!payload || payload === "[DONE]") return;
+    if (!payload) return false;
+    if (payload === "[DONE]") return true;
     const event = JSON.parse(payload);
     if (event.error) {
       throw new Error(`OpenRouter stream error: ${event.error.message ?? JSON.stringify(event.error)}`);
@@ -85,16 +86,18 @@ async function readEventStream(
       content += text;
       onText(text);
     }
+    return false;
   };
   try {
-    for (;;) {
+    let complete = false;
+    while (!complete) {
       const { done, value } = await reader.read();
       if (done) break;
       const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
       pending = lines.pop()!;
-      lines.forEach(take);
+      complete = lines.some(take);
     }
-    take(pending);
+    if (!complete) take(pending);
   } finally {
     // Also when the caller stops listening: lets the provider connection go.
     reader.cancel().catch(() => {});

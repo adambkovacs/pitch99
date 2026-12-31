@@ -112,8 +112,7 @@ export default function IntakePage() {
         formData.websiteUrl.trim() ||
         formData.linkedinUrl.trim();
 
-      // Research reads nothing from the enrichment, so it starts now and is awaited after it.
-      const researchPending = fetch("/api/pitch/research", {
+      const startResearch = () => fetch("/api/pitch/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -123,7 +122,11 @@ export default function IntakePage() {
         }),
         signal,
       });
-      researchPending.catch(() => {}); // reported where it is awaited; an enrichment error still comes first
+      // Overlap is opt-in because failed enrichment can leave a paid research call unused.
+      const researchPending = hasUrls && process.env.NEXT_PUBLIC_PITCH_PARALLEL_RESEARCH === "on"
+        ? startResearch()
+        : undefined;
+      researchPending?.catch(() => {}); // reported where awaited; an enrichment error still comes first
 
       if (hasUrls) {
         const enrichRes = await fetch("/api/pitch/enrich", {
@@ -151,7 +154,7 @@ export default function IntakePage() {
 
       setGenerating((prev) => ({ ...prev, stage: "research" }));
 
-      const researchRes = await researchPending;
+      const researchRes = await (researchPending ?? startResearch());
 
       if (!researchRes.ok) {
         const errBody = await researchRes.json().catch(() => ({}));

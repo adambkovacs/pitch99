@@ -116,6 +116,24 @@ describe('chatCompletion', () => {
       expect(JSON.parse(mockFetch.mock.calls[0][1].body).stream).toBe(true)
     })
 
+    it('finishes at the provider marker even if the connection never closes cleanly', async () => {
+      const cancel = vi.fn()
+      const afterEnd = vi.fn(() => { throw new Error('connection reset after the marker') })
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(chunk('{"slides":[]}') + 'data: [DO'))
+          controller.enqueue(new TextEncoder().encode('NE]\r\n\r\n'))
+        },
+        pull: afterEnd,
+        cancel,
+      }, { highWaterMark: 0 })
+      mockFetch.mockResolvedValueOnce(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
+      await expect(ask(vi.fn())).resolves.toBe('{"slides":[]}')
+      expect(afterEnd).not.toHaveBeenCalled()
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(mockFetch).toHaveBeenCalledOnce()
+    })
+
     it('fails when the provider reports an error in the middle of the stream', async () => {
       mockFetch.mockResolvedValueOnce(sse([chunk('{"sli'), 'data: {"error":{"message":"overloaded"},"choices":[]}\n\n']))
       await expect(ask(() => {})).rejects.toThrow('overloaded')
