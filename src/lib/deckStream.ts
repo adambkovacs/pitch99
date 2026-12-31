@@ -79,6 +79,7 @@ export async function readDeck(res: Response, onSlides: (slides: unknown[]) => v
     } catch {
       throw new Error(INTERRUPTED);
     }
+    if (!message || typeof message !== "object" || Array.isArray(message)) throw new Error(INTERRUPTED);
     if (message.error) throw new Error(message.error);
     if (Array.isArray(message.slides)) return message;
     if (message.slide && reader) {

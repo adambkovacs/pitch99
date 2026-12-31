@@ -96,6 +96,10 @@ describe('readDeck', () => {
     expect(onSlides).not.toHaveBeenCalled()
   })
 
+  it.each(['null', '"incomplete"', '[]'])('reports an interrupted deck for a non-object frame %s', async (frame) => {
+    await expect(readDeck(streamed([frame + '\n', lines({ slides })]), vi.fn())).rejects.toThrow('interrupted')
+  })
+
   it('fails when the stream ends before the final deck, even after slides were shown', async () => {
     const onSlides = vi.fn()
     await expect(readDeck(streamed([lines({ slide: slides[0] })]), onSlides)).rejects.toThrow('interrupted')
