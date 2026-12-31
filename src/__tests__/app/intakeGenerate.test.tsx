@@ -158,9 +158,9 @@ describe('intake generation stages', { timeout: 60_000 }, () => {
     answers.enrich = () => json({ error: 'Enrich broke' }, 500)
     answers.research = () => json({ error: 'Research broke' }, 500)
     await submit()
-    await screen.findByText('Enrich broke')
-    expect(calls).toEqual(['research', 'enrich'])
+    await waitFor(() => expect(calls).toEqual(['research', 'enrich']))
     expect(createPitch).not.toHaveBeenCalled()
+    await screen.findByText('Enrich broke')
   })
 
   it('starts enrichment without waiting for research to answer', async () => {
