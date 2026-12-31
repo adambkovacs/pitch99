@@ -87,6 +87,7 @@ pnpm dev
 | `NEXT_PUBLIC_CONVEX_URL` | Convex deployment URL |
 | `NEXT_PUBLIC_PITCH_PARALLEL_RESEARCH` | Set to `on` before building to run market research while links are being enriched. This can shorten the wait when both stages succeed. If enrichment fails, the research call may still be billed. Any other value, including unset, waits for link enrichment to succeed before starting research. Changing this setting requires a rebuild and redeploy. |
 | `CONVEX_DEPLOYMENT` | Convex deployment identifier |
+| `PITCH_STREAM` | Optional. `on`, `true` or `1` shows slides on the generating screen as the model writes them. Off when unset or set to anything else: the deck then arrives as one answer |
 
 ---
 

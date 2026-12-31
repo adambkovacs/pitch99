@@ -162,4 +162,144 @@ describe('intake generation stages', { timeout: 60_000 }, () => {
     expect(createPitch).not.toHaveBeenCalled()
     await screen.findByText('Enrich broke')
   })
+
+  it('starts enrichment without waiting for research to answer', async () => {
+    vi.stubEnv(flag, 'on')
+    answers.research = () => new Promise<Response>(() => {})
+    await submit()
+    await waitFor(() => expect(calls).toContain('enrich'))
+  })
+
+  it('leaves no unhandled rejection when research fails after enrichment already did', async () => {
+    vi.stubEnv(flag, 'on')
+    let failResearch!: (e: Error) => void
+    answers.enrich = () => json({ error: 'Enrich broke' }, 500)
+    answers.research = () => new Promise<Response>((_resolve, reject) => { failResearch = reject })
+    // A plain function, not a spy: a spy attaches its own handlers to the promise it returns and would hide this.
+    vi.stubGlobal('fetch', (url: string) => answers[url.split('/').pop()!]())
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      await submit()
+      await screen.findByText('Enrich broke')
+      failResearch(new Error('network down'))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+})
+
+// A generate answer that arrives line by line, when the test says so.
+function ndjson() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start(c) { controller = c } })
+  return {
+    response: new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
+    send: (line: unknown) => controller.enqueue(new TextEncoder().encode(JSON.stringify(line) + '\n')),
+    end: () => controller.close(),
+  }
+}
+
+describe('intake streamed generation', { timeout: 60_000 }, () => {
+  it('shows the first slide while the rest is still being written, and saves only the complete deck', async () => {
+    const stream = ndjson()
+    answers.generate = () => stream.response
+    await submit()
+    await waitFor(() => expect(calls).toContain('generate'))
+    const init = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/pitch/generate')![1]!
+    expect(new Headers(init.headers).get('Accept')).toBe('application/x-ndjson')
+
+    // The preview and its one announcement line are there before the first slide, and say nothing yet.
+    const preview = await waitFor(() => {
+      const el = document.querySelector('section[aria-label="Slides so far"]')
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+    const status = preview.querySelectorAll('[role="status"], [aria-live]')
+    expect(status).toHaveLength(1)
+    expect(preview.hasAttribute('aria-live')).toBe(false) // the cards themselves are not read out as they change
+    expect(status[0].getAttribute('role')).toBe('status')
+    expect(status[0].textContent).toBe('')
+    const focused = document.activeElement
+
+    stream.send({ slide: { slide_number: 1, title: 'One', eyebrow: 'HOOK', content_blocks: [{ type: 'paragraph', text: 'First words' }] } })
+    await screen.findByText('One')
+    await screen.findByText('First words')
+    expect(status[0].textContent).toBe('Slide 1 is ready: One')
+    expect(document.activeElement).toBe(focused) // the preview never takes focus
+    expect(preview.querySelector('[tabindex], a, button, input')).toBeNull()
+    expect(preview.style.overflowWrap).toBe('anywhere') // a long unbroken title wraps (checked for real in a browser at 320 px)
+    expect(createPitch).not.toHaveBeenCalled()
+    expect(updatePitch).not.toHaveBeenCalled()
+
+    stream.send({ slide: { slide_number: 2, title: 'Two' } })
+    await screen.findByText('Two')
+    expect(status[0].textContent).toBe('Slide 2 is ready: Two')
+    stream.send(deck)
+    stream.end()
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/pitch/pitch1'))
+    expect(createPitch).toHaveBeenCalledTimes(1)
+    expect(updatePitch).toHaveBeenCalledTimes(1)
+    // the same slides a plain answer saves: slide_number stripped, nothing else changed
+    expect(updatePitch.mock.calls[0][0].generatedSlides).toEqual([{ title: 'One' }, { title: 'Two' }])
+    expect(calls.filter((c) => c === 'generate')).toHaveLength(1)
+  })
+
+  it('saves nothing and shows the failure when the stream is cut after the first slide', async () => {
+    const stream = ndjson()
+    answers.generate = () => stream.response
+    await submit()
+    await waitFor(() => expect(calls).toContain('generate'))
+    stream.send({ slide: { title: 'One' } })
+    await screen.findByText('One')
+    stream.end()
+    await screen.findByText('Generation failed')
+    expect(createPitch).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(calls.filter((c) => c === 'generate')).toHaveLength(1)
+  })
+
+  it('shows the same error text for a failure after slides as the plain answer shows for a failure', async () => {
+    answers.generate = () => json({ error: 'Internal server error' }, 500)
+    await submit()
+    await screen.findByText('Generation failed')
+    const plain = document.querySelector('[role="alert"]')!.textContent
+    cleanup()
+
+    const stream = ndjson()
+    answers.generate = () => stream.response
+    await submit()
+    await waitFor(() => expect(calls.filter((c) => c === 'generate')).toHaveLength(2))
+    stream.send({ slide: { title: 'One' } })
+    await screen.findByText('One')
+    stream.send({ error: 'Internal server error' }) // status 200: the stream had begun
+    stream.end()
+    await screen.findByText('Generation failed')
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe(plain)
+    expect(plain).toContain('Internal server error')
+    expect(document.querySelector('section[aria-label="Slides so far"]')).toBeNull() // no half deck left on the failure screen
+    expect(createPitch).not.toHaveBeenCalled()
+  })
+
+  it('renders no preview at all while a plain answer is awaited, as before streaming existed', async () => {
+    let finish!: (r: Response) => void
+    answers.generate = () => new Promise<Response>((r) => { finish = r })
+    await submit()
+    await waitFor(() => expect(calls).toContain('generate'))
+    expect(document.querySelector('section[aria-label="Slides so far"]')).toBeNull()
+    expect(document.querySelector('[role="status"]')).toBeNull()
+    finish(json(deck))
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/pitch/pitch1'))
+    expect(document.querySelector('section[aria-label="Slides so far"]')).toBeNull()
+  })
+
+  it('asks for the plain answer in a browser that cannot read a stream', async () => {
+    vi.stubGlobal('TextDecoder', undefined) // one of the pieces a stream reader needs is missing
+    await submit()
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/pitch/pitch1'))
+    const init = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/pitch/generate')![1]!
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' }) // the request as it was before streaming existed
+  })
 })

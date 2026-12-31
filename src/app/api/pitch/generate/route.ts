@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { chatCompletion, MODELS } from "@/lib/openrouter";
 import { rateLimit } from "@/lib/rateLimit";
 import { validatePitchRequest, parseAIResponse } from "@/lib/validation";
+import { slideScanner } from "@/lib/deckStream";
 
 interface GenerateRequest {
   productName: string;
@@ -15,6 +16,9 @@ interface GenerateRequest {
   research?: Record<string, unknown>;
   enrichment?: Record<string, unknown>;
 }
+
+/** Streaming the deck is opt-in. PITCH_STREAM set to on, true or 1 switches it on; unset or anything else leaves it off. */
+const streamingOn = () => ["on", "true", "1"].includes((process.env.PITCH_STREAM ?? "").trim().toLowerCase());
 
 export async function POST(request: Request) {
   try {
@@ -163,21 +167,76 @@ IMPORTANT REMINDERS:
 
 Return a JSON object: { "slides": [...] }`;
 
-    const rawResult = await chatCompletion({
+    const completion = {
       model: MODELS.AGENTIC,
       messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        { role: "system" as const, content: systemPrompt },
+        { role: "user" as const, content: userPrompt },
       ],
       temperature: 0.7,
       max_tokens: 4096,
-    });
+    };
+    // The one check every answer goes through, streamed or not.
+    const toSlides = (rawResult: string) => {
+      const result = parseAIResponse(rawResult);
+      const slides = (result as { slides?: unknown[] }).slides;
+      if (!Array.isArray(slides)) {
+        throw new Error("AI response missing slides array");
+      }
+      return slides;
+    };
 
-    const result = parseAIResponse(rawResult);
-    const slides = (result as { slides?: unknown[] }).slides;
-    if (!Array.isArray(slides)) {
-      throw new Error("AI response missing slides array");
+    // Streamed only when the setting is on and the client asks for it.
+    if (streamingOn() && request.headers.get("accept")?.includes("application/x-ndjson")) {
+      const encoder = new TextEncoder();
+      // When the browser goes away the model call is dropped at once, not at the next slide.
+      const gone = new AbortController();
+      request.signal.addEventListener("abort", () => gone.abort());
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (line: unknown) =>
+            controller.enqueue(encoder.encode(JSON.stringify(line) + "\n"));
+          // An empty first line: the headers go out now, not with the first slide, so the page knows a stream has begun.
+          controller.enqueue(encoder.encode("\n"));
+          try {
+            const scan = slideScanner();
+            const rawResult = await chatCompletion(
+              completion,
+              (text) => {
+                for (const slide of scan(text)) send({ slide });
+              },
+              gone.signal
+            );
+            send({ slides: toSlides(rawResult) });
+          } catch (error) {
+            if (!gone.signal.aborted) console.error("[generate] error:", error);
+            try {
+              // Headers are sent by now, so the status stays 200: the error travels as the last line.
+              send({ error: "Internal server error" });
+            } catch {
+              // the client has gone
+            }
+          }
+          try {
+            controller.close();
+          } catch {
+            // already closed by the client
+          }
+        },
+        cancel() {
+          gone.abort();
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "application/x-ndjson",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
+        },
+      });
     }
+
+    const slides = toSlides(await chatCompletion(completion));
 
     return NextResponse.json({ slides });
   } catch (error) {

@@ -16,6 +16,8 @@ export interface GeneratingState {
   active: boolean;
   stage: GeneratingStage;
   error: string | null;
+  /** Slides received so far while the deck is still being written. Display only. */
+  slides?: unknown[];
 }
 
 export const AUDIENCES = [
