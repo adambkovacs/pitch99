@@ -29,31 +29,34 @@ vi.mock('framer-motion', () => {
   }
 })
 
-type Answer = () => Response | Promise<Response>
+type Answer = (init?: RequestInit) => Response | Promise<Response>
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const deck = { slides: [{ slide_number: 1, title: 'One' }, { slide_number: 2, title: 'Two' }] }
+const flag = 'NEXT_PUBLIC_PITCH_PARALLEL_RESEARCH'
 let calls: string[]
 let answers: Record<string, Answer>
 
-// Fill the form (with a GitHub link, so the enrich stage runs) and press Generate.
-async function submit() {
+const pressGenerate = () => fireEvent.click(screen.getByRole('button', { name: /generate.*pitch/i }))
+
+async function submit(githubUrl = 'https://github.com/a/b') {
   const next = () => fireEvent.click(screen.getByRole('button', { name: 'Go to next step' }))
   const { default: IntakePage } = await import('@/app/intake/page') as { default: ComponentType }
   const { container } = render(<IntakePage />)
   fireEvent.change(container.querySelector('input')!, { target: { value: 'Acme' } })
   fireEvent.change(container.querySelector('textarea')!, { target: { value: 'Reporting' } })
   next()
-  fireEvent.change(container.querySelector('input:not([type=file])')!, { target: { value: 'https://github.com/a/b' } })
+  fireEvent.change(container.querySelector('input:not([type=file])')!, { target: { value: githubUrl } })
   next()
   next()
   fireEvent.change(container.querySelector('select')!, { target: { value: 'investors' } })
   next()
-  fireEvent.click([...container.querySelectorAll('main button')].pop()!)
+  pressGenerate()
 }
 
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  vi.stubEnv(flag, undefined)
   calls = []
   answers = {
     enrich: () => json({ enrichment: { stars: 1 } }),
@@ -62,17 +65,18 @@ beforeEach(() => {
   }
   // Node's own localStorage global shadows jsdom's and is undefined without a flag.
   vi.stubGlobal('localStorage', { setItem: vi.fn(), getItem: () => null })
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const step = url.split('/').pop()!
     calls.push(step)
-    return answers[step]()
+    return answers[step](init)
   }))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 // The first render of the page is slow on a loaded machine; the assertions themselves are counts.
 describe('intake generation stages', { timeout: 60_000 }, () => {
   it('starts research while enrichment is still running, and generates from both', async () => {
+    vi.stubEnv(flag, 'on')
     let finishEnrich!: (r: Response) => void
     answers.enrich = () => new Promise<Response>((r) => { finishEnrich = r })
     await submit()
@@ -84,12 +88,61 @@ describe('intake generation stages', { timeout: 60_000 }, () => {
     expect(sent).toMatchObject({ enrichment: { stars: 1 }, research: { tam: 2 } })
   })
 
-  it('shows the enrichment error when enrichment fails, and does not generate', async () => {
+  it.each([undefined, '', 'off', 'true', '1', 'ON', ' on '])('admits no research on enrichment failure with flag %s', async (value) => {
+    vi.stubEnv(flag, value)
+    answers.enrich = () => json({ error: 'Rate limited' }, 429)
+    await submit()
+    await screen.findByText('Rate limited')
+    expect(calls).toEqual(['enrich'])
+    expect(createPitch).not.toHaveBeenCalled()
+  })
+
+  it('waits for enrichment and starts one research call on a successful retry', async () => {
     answers.enrich = () => json({ error: 'Enrich broke' }, 500)
     await submit()
     await screen.findByText('Enrich broke')
-    expect(calls).not.toContain('generate')
+    expect(calls).toEqual(['enrich'])
+
+    let finishEnrich!: (response: Response) => void
+    let finishResearch!: (response: Response) => void
+    let finishGenerate!: (response: Response) => void
+    answers.enrich = () => new Promise((resolve) => { finishEnrich = resolve })
+    answers.research = () => new Promise((resolve) => { finishResearch = resolve })
+    answers.generate = () => new Promise((resolve) => { finishGenerate = resolve })
+    fireEvent.click(screen.getByRole('button', { name: /go back and try again/i }))
+    pressGenerate()
+
+    expect(calls).toEqual(['enrich', 'enrich'])
+    screen.getByRole('progressbar', { name: /stage 1 of 3/i })
+    finishEnrich(json({ enrichment: { stars: 1 } }))
+    await screen.findByRole('progressbar', { name: /stage 2 of 3/i })
+    expect(calls).toEqual(['enrich', 'enrich', 'research'])
+    finishResearch(json({ research: { tam: 2 } }))
+    await screen.findByRole('progressbar', { name: /stage 3 of 3/i })
+    expect(calls).toEqual(['enrich', 'enrich', 'research', 'generate'])
+    finishGenerate(json(deck))
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/pitch/pitch1'))
+    expect(createPitch).toHaveBeenCalledTimes(1)
+    expect(updatePitch).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows validation failure without researching when a link is malformed', async () => {
+    const { POST } = await import('@/app/api/pitch/enrich/route')
+    answers.enrich = (init) => POST(new Request('http://localhost/api/pitch/enrich', {
+      method: init?.method,
+      headers: init?.headers,
+      body: init?.body,
+    }))
+    await submit('https://example.invalid/a/b')
+    await screen.findByText(/^At least one URL must be provided/)
+    expect(calls).toEqual(['enrich'])
     expect(createPitch).not.toHaveBeenCalled()
+  })
+
+  it.each(['', '   '])('researches once and skips enrichment for a blank link %j', async (value) => {
+    await submit(value)
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/pitch/pitch1'))
+    expect(calls).toEqual(['research', 'generate'])
   })
 
   it('shows the research error when research fails, and does not generate', async () => {
@@ -101,9 +154,12 @@ describe('intake generation stages', { timeout: 60_000 }, () => {
   })
 
   it('shows the enrichment error when both fail, as before', async () => {
+    vi.stubEnv(flag, 'on')
     answers.enrich = () => json({ error: 'Enrich broke' }, 500)
     answers.research = () => json({ error: 'Research broke' }, 500)
     await submit()
     await screen.findByText('Enrich broke')
+    expect(calls).toEqual(['research', 'enrich'])
+    expect(createPitch).not.toHaveBeenCalled()
   })
 })
